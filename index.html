@@ -502,20 +502,29 @@ let c=[];e.forEach(e=>{let t=e.trackingMonths?.[o];t&&(t.services||[]).forEach(t
         // refresh token 是一次性的：若 setAuth 內部與 tryAutoLogin 同時各換一次，第二次會失敗，
         // 所以同一時間只允許一個換 token 的請求，其他呼叫共用它的結果。
         if (refreshInFlight) return refreshInFlight;
-        const rt = localStorage.getItem(REFRESH_KEY);
-        if (!rt) return null;
+        if (!localStorage.getItem(REFRESH_KEY)) return null;
         refreshInFlight = (async function () {
-          try {
-            const result = await httpClient.action('auth:signIn', { refreshToken: rt });
-            if (result && result.tokens) {
-              currentToken = result.tokens.token; _authResolve();
-              localStorage.setItem(REFRESH_KEY, result.tokens.refreshToken);
-              return currentToken;
+          // 開好幾個分頁時，refresh token 可能剛被另一個分頁換新（舊的就失效）；
+          // 換失敗時若 localStorage 裡已是新的 token，改用新的再試，不要直接登出
+          for (var i = 0; i < 3; i++) {
+            const rt = localStorage.getItem(REFRESH_KEY);
+            if (!rt) break;
+            try {
+              const result = await httpClient.action('auth:signIn', { refreshToken: rt });
+              if (result && result.tokens) {
+                currentToken = result.tokens.token; _authResolve();
+                localStorage.setItem(REFRESH_KEY, result.tokens.refreshToken);
+                return currentToken;
+              }
+            } catch (err) {
+              logConvexError('fetchToken(refresh)', err);
             }
-          } catch (err) {
-            logConvexError('fetchToken(refresh)', err);
+            if (localStorage.getItem(REFRESH_KEY) === rt) {
+              if (i === 0) { await new Promise(function (r) { setTimeout(r, 1500); }); continue; }
+              localStorage.removeItem(REFRESH_KEY);
+              break;
+            }
           }
-          localStorage.removeItem(REFRESH_KEY);
           currentToken = null;
           return null;
         })().finally(function () { refreshInFlight = null; });
@@ -1288,23 +1297,33 @@ let c=[];e.forEach(e=>{let t=e.trackingMonths?.[o];t&&(t.services||[]).forEach(t
       const FREQ_URL = "https://avid-barracuda-174.convex.cloud";
       const FREQ_REFRESH_KEY = 'caIdxFreqRefreshToken';
       const freqHttp = new ConvexHttpClient(FREQ_URL);
+      // 登入／換 token 用另一個「不帶 token」的連線：若沿用 freqHttp，過期的 token 會跟著送出，
+      // 伺服器會直接拒絕，造成約一小時後「突然連線失敗、要重新輸入密碼」
+      const freqAuthHttp = new ConvexHttpClient(FREQ_URL);
       let freqToken = null, freqRefreshing = null;
       const freqCache = {};   // monthKey -> {at, rows}
       async function freqSignIn(pw) {
-        const r = await freqHttp.action('auth:signIn', { provider: 'password', params: { email: SHARED_EMAIL, password: pw, flow: 'signIn' } });
+        const r = await freqAuthHttp.action('auth:signIn', { provider: 'password', params: { email: SHARED_EMAIL, password: pw, flow: 'signIn' } });
         if (!r || !r.tokens) throw new Error('頻率追蹤資料庫登入失敗');
         freqToken = r.tokens.token; localStorage.setItem(FREQ_REFRESH_KEY, r.tokens.refreshToken);
       }
       async function freqRefresh() {
         if (freqRefreshing) return freqRefreshing;
-        const rt = localStorage.getItem(FREQ_REFRESH_KEY);
-        if (!rt) return null;
+        if (!localStorage.getItem(FREQ_REFRESH_KEY)) return null;
         freqRefreshing = (async function () {
-          try {
-            const r = await freqHttp.action('auth:signIn', { refreshToken: rt });
-            if (r && r.tokens) { freqToken = r.tokens.token; localStorage.setItem(FREQ_REFRESH_KEY, r.tokens.refreshToken); return freqToken; }
-          } catch (err) { console.warn('[頻率追蹤] 換 token 失敗', err); }
-          localStorage.removeItem(FREQ_REFRESH_KEY); freqToken = null; return null;
+          for (let i = 0; i < 3; i++) {
+            const rt = localStorage.getItem(FREQ_REFRESH_KEY);
+            if (!rt) break;
+            try {
+              const r = await freqAuthHttp.action('auth:signIn', { refreshToken: rt });
+              if (r && r.tokens) { freqToken = r.tokens.token; localStorage.setItem(FREQ_REFRESH_KEY, r.tokens.refreshToken); return freqToken; }
+            } catch (err) { console.warn('[頻率追蹤] 換 token 失敗', err); }
+            if (localStorage.getItem(FREQ_REFRESH_KEY) === rt) {
+              if (i === 0) { await new Promise(function (r) { setTimeout(r, 1500); }); continue; }
+              localStorage.removeItem(FREQ_REFRESH_KEY); break;
+            }
+          }
+          freqToken = null; return null;
         })().finally(function () { freqRefreshing = null; });
         return freqRefreshing;
       }
