@@ -526,6 +526,9 @@ let c=[];e.forEach(e=>{let t=e.trackingMonths?.[o];t&&(t.services||[]).forEach(t
             }
           }
           currentToken = null;
+          // 登入真的失效了：直接跳出密碼畫面，不要讓畫面停著但讀不到、存不進去。
+          // 只是蓋住畫面，沒有重新整理，重新登入後還沒儲存的資料都還在，可以繼續存檔。
+          try { showGate('登入已過期，請重新輸入密碼（還沒儲存的資料不會消失）'); } catch (e) {}
           return null;
         })().finally(function () { refreshInFlight = null; });
         return refreshInFlight;
@@ -1301,7 +1304,7 @@ let c=[];e.forEach(e=>{let t=e.trackingMonths?.[o];t&&(t.services||[]).forEach(t
       // 伺服器會直接拒絕，造成約一小時後「突然連線失敗、要重新輸入密碼」
       const freqAuthHttp = new ConvexHttpClient(FREQ_URL);
       let freqToken = null, freqRefreshing = null;
-      const freqCache = {};   // monthKey -> {at, rows}
+      const freqCache = {};   // caseId|monthKey -> {at, row}
       async function freqSignIn(pw) {
         const r = await freqAuthHttp.action('auth:signIn', { provider: 'password', params: { email: SHARED_EMAIL, password: pw, flow: 'signIn' } });
         if (!r || !r.tokens) throw new Error('頻率追蹤資料庫登入失敗');
@@ -1335,14 +1338,14 @@ let c=[];e.forEach(e=>{let t=e.trackingMonths?.[o];t&&(t.services||[]).forEach(t
           catch (err) { if (i === 0 && /未登入|auth|token|Unauthenticated/i.test((err && err.message) || '')) continue; throw err; }
         }
       }
-      // 取得某個案某月份的比對結果；回傳 null 代表頻率追蹤還沒存過這個月
+      // 取得某個案某月份的比對結果；回傳 null 代表頻率追蹤還沒存過這個月。
+      // 只讀這一位個案這一個月（freqChecks:getCheck），同一筆 10 分鐘內重複打開不再讀。
       async function freqGetCheck(caseId, monthKey, force) {
-        const c = freqCache[monthKey];
-        let rows;
-        if (!force && c && Date.now() - c.at < 30000) rows = c.rows;
-        else { rows = await freqQuery('freqChecks:listByMonth', { monthKey: monthKey }); freqCache[monthKey] = { at: Date.now(), rows: rows }; }
-        const row = (rows || []).filter(function (r) { return r.caseId === caseId; })[0];
-        if (!row) return null;
+        const key = caseId + '|' + monthKey, c = freqCache[key];
+        let row;
+        if (!force && c && Date.now() - c.at < 600000) row = c.row;
+        else { row = await freqQuery('freqChecks:getCheck', { caseId: caseId, monthKey: monthKey }); freqCache[key] = { at: Date.now(), row: row }; }
+        if (!row || !row.updatedAt) return null;
         let d = {}; try { d = JSON.parse(row.data || '{}'); } catch (e) {}
         return { stats: d.stats || {}, hasRecords: !!d.hasRecords, checkedBy: d.checkedBy || '', checkedAt: d.checkedAt || row.updatedAt || 0 };
       }
