@@ -1267,10 +1267,10 @@ let c=[];e.forEach(e=>{let t=e.trackingMonths?.[o];t&&(t.services||[]).forEach(t
         if (_presenceDisabled) return;
         try { client.mutation('presence:leave', { tabId: PRESENCE_TAB_ID }).catch(function () {}); } catch (e) {}
       }
-      // 每 120 秒心跳一次（省 Database I/O）；分頁切到背景超過 3 分鐘就停止（5 分鐘後自動從名單消失），切回來立刻恢復
+      // 每 120 秒心跳一次（省 Database I/O）；分頁切到背景就停止（5 分鐘後自動從名單消失），切回來立刻恢復
       let _presenceHiddenSince = 0;
       setInterval(function () {
-        if (document.visibilityState === 'hidden' && _presenceHiddenSince && Date.now() - _presenceHiddenSince > 3 * 60 * 1000) return;
+        if (document.visibilityState === 'hidden') return;   // 切到背景就不送心跳（省 Database I/O），切回來會立刻補送
         _presenceSend();
       }, 120000);
       document.addEventListener('visibilitychange', function () {
